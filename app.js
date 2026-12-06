@@ -283,7 +283,12 @@ function renderTopicSelects() {
   $('#matTopic').innerHTML = options;
   $('#practiceFormTopic').innerHTML = options;
   $('#reviewFormTopic').innerHTML = options;
-  $('#matMediaType').innerHTML = MEDIA_TYPES.map(type => `<option value="${escapeAttr(type)}">${escapeHtml(type)}</option>`).join('');
+  const mediaOptions = MEDIA_TYPES.map(type => `<option value="${escapeAttr(type)}">${escapeHtml(type)}</option>`).join('');
+  $('#matMediaType').innerHTML = mediaOptions;
+  const docTopic = $('#docTopic');
+  if (docTopic) docTopic.innerHTML = options;
+  const docMedia = $('#docMediaType');
+  if (docMedia) docMedia.innerHTML = mediaOptions;
 }
 
 function renderFilterChips(container, topics, current, key) {
@@ -606,9 +611,9 @@ function collectPairs(kind) {
   })).filter(item => item.en || item.zh);
 }
 
-function openMaterialDialog(id = null) {
-  const material = id ? state.materials.find(item => item.id === id) : null;
-  $('#materialDialogTitle').textContent = material ? '编辑素材卡' : '新建素材卡';
+function openMaterialDialog(id = null, draft = null) {
+  const material = draft || (id ? state.materials.find(item => item.id === id) : null);
+  $('#materialDialogTitle').textContent = draft ? '导入文稿 · 编辑素材卡' : (material ? '编辑素材卡' : '新建素材卡');
   $('#matId').value = material ? material.id : '';
   $('#matTitle').value = material ? material.title : '';
   $('#matTopic').value = material ? material.topic : BAP_TOPICS[0];
@@ -616,7 +621,7 @@ function openMaterialDialog(id = null) {
   $('#matMediaType').value = material ? normalizeMediaType(material.mediaType, material.source, material.title) : '外刊';
   $('#matCompleted').checked = material ? Boolean(material.completed) : false;
   $('#matSummary').value = material ? material.summary : '';
-  $('#matCover').value = material ? material.cover : '';
+  $('#matCover').value = material && material.cover ? material.cover : '';
   $('#matCoverFile').value = '';
   const accent = safeColor(material ? material.accent : '#405a8c');
   $('#matAccent').value = accent;
@@ -624,7 +629,7 @@ function openMaterialDialog(id = null) {
   renderPairSection('phrase', material ? material.phrases : []);
   renderPairSection('sentence', material ? material.sentences : []);
   updateCoverPreview();
-  $('#deleteMaterialBtn').hidden = !material;
+  $('#deleteMaterialBtn').hidden = !material || Boolean(draft);
   $('#materialDialog').showModal();
 }
 
@@ -1363,6 +1368,232 @@ function importArchive(file) {
   reader.readAsText(file);
 }
 
+/* Document import & offline extraction */
+
+const DOC_CDN = {
+  pdfjs: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
+  pdfWorker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js',
+  mammoth: 'https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js'
+};
+const scriptPromises = {};
+
+function loadScriptOnce(url) {
+  if (!scriptPromises[url]) {
+    scriptPromises[url] = new Promise((resolve, reject) => {
+      if (document.querySelector(`script[data-cdn-src="${url}"]`)) return resolve();
+      const script = document.createElement('script');
+      script.src = url;
+      script.dataset.cdnSrc = url;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('解析组件加载失败，请检查网络，或改用 TXT / 粘贴文本'));
+      document.head.appendChild(script);
+    });
+  }
+  return scriptPromises[url];
+}
+
+function cleanTranscript(text) {
+  return String(text || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/^\s*\d+\s*$/gm, ' ')
+    .replace(/^\s*\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}[^\n]*$/gm, ' ')
+    .replace(/^\s*WEBVTT[^\n]*$/gmi, ' ')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+async function readDocumentFile(file) {
+  const name = (file.name || '').toLowerCase();
+  if (/\.(txt|md|markdown)$/.test(name)) return await file.text();
+  if (/\.(srt|vtt)$/.test(name)) return cleanTranscript(await file.text());
+  if (/\.docx$/.test(name)) {
+    await loadScriptOnce(DOC_CDN.mammoth);
+    const result = await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+    return result.value || '';
+  }
+  if (/\.pdf$/.test(name)) {
+    await loadScriptOnce(DOC_CDN.pdfjs);
+    const pdfjsLib = window.pdfjsLib;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = DOC_CDN.pdfWorker;
+    const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+    const pages = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      pages.push(content.items.map(item => item.str || '').join(' '));
+    }
+    return pages.join('\n');
+  }
+  throw new Error('仅支持 PDF / Word(.docx) / TXT / SRT / VTT 文件');
+}
+
+function splitSentences(text) {
+  const raw = String(text || '').replace(/\r/g, '');
+  const parts = [];
+  let buffer = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    buffer += ch;
+    if (/[.!?。！？]/.test(ch)) {
+      const next = raw[i + 1] || '';
+      if (/\s/.test(next) || i === raw.length - 1) {
+        parts.push(buffer);
+        buffer = '';
+      }
+    } else if (ch === '\n') {
+      parts.push(buffer);
+      buffer = '';
+    }
+  }
+  if (buffer.trim()) parts.push(buffer);
+  return parts.map(s => s.replace(/\s+/g, ' ').trim())
+    .filter(s => s.length >= 45 && s.length <= 280 && /[a-zA-Z]{3}/.test(s))
+    .filter(s => !/^(https?:\/\/|\d+\s|$)/.test(s));
+}
+
+const GOLD_PATTERNS = [
+  { re: /\b(not (only )?.{10,80}? but (also )?|rather than|instead of|far from|no longer)\b/i, score: 4 },
+  { re: /\b(while|whereas|although|though|by contrast|in contrast)\b/i, score: 3 },
+  { re: /\b(it is|it was|what is at stake|the real question|what matters|the key)\b/i, score: 3 },
+  { re: /\b(because|therefore|as a result|consequently|leads? to|makes? .{0,30} possible|in turn)\b/i, score: 2 },
+  { re: /[;:—–]/, score: 2 },
+  { re: /\b(should|must|need to|ought to)\b/i, score: 1 },
+  { re: /\b(infrastructure|resilience|cohesion|ambition|attention|proxy|sustainab\w*|inevitab\w*|essential|deliberate|profound|scarce|fragment\w*)\b/i, score: 2 }
+];
+
+function scoreSentence(sentence) {
+  let score = 0;
+  const len = sentence.length;
+  if (len >= 70 && len <= 220) score += 3;
+  else if (len >= 45 && len <= 280) score += 1;
+  GOLD_PATTERNS.forEach(pattern => { if (pattern.re.test(sentence)) score += pattern.score; });
+  const words = sentence.split(/\s+/).length;
+  if (words >= 12 && words <= 38) score += 2;
+  if (/\d{2,}/.test(sentence)) score -= 2;
+  return score;
+}
+
+function extractSentences(text, limit = 8) {
+  const seen = new Set();
+  return splitSentences(text)
+    .map(sentence => ({ text: sentence, score: scoreSentence(sentence) }))
+    .filter(item => item.score >= 4)
+    .sort((a, b) => b.score - a.score)
+    .filter(item => {
+      const key = expressionFingerprint(item.text);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, limit)
+    .map(item => ({
+      en: item.text,
+      zh: '',
+      note: `自动提取 · 相关度 ${item.score}，请补充中文含义`
+    }));
+}
+
+const DOC_PHRASE_STOP = new Set([
+  'the','a','an','this','that','these','those','and','or','but','of','in','on','for','with','at','by','from','to','as',
+  'is','are','was','were','be','been','being','it','its','they','their','them','we','our','us','you','your','he','she',
+  'his','her','not','no','so','if','than','then','when','where','which','who','what','have','has','had','do','does',
+  'did','will','would','can','could','should','may','might','must','about','into','over','under','between','through',
+  'during','before','after','above','below','up','down','out','off','once','here','there','all','any','both','each',
+  'few','more','most','other','some','such','only','own','same','too','very'
+]);
+
+function extractPhrases(text, limit = 10) {
+  const counts = new Map();
+  const add = phrase => {
+    const p = String(phrase || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const words = p.split(' ');
+    if (words.length < 2 || words.length > 4) return;
+    if (words.some(word => !/^[a-z][a-z\-']*$/.test(word))) return;
+    if (DOC_PHRASE_STOP.has(words[0]) || DOC_PHRASE_STOP.has(words[words.length - 1])) return;
+    counts.set(p, (counts.get(p) || 0) + 1);
+  };
+  const lower = String(text || '').toLowerCase();
+  const prepRe = /\b([a-z][a-z\-']{2,})\s+(of|in|on|for|to|with|at|by|from|into|towards?|against|beyond|through)\s+((?:the|a|an)\s+)?([a-z][a-z\-']{2,})\b/g;
+  let match;
+  while ((match = prepRe.exec(lower)) !== null) {
+    add(`${match[1]} ${match[2]} ${match[3] || ''}${match[4]}`.trim());
+  }
+  const npRe = /\b(?:a|an|the)\s+([a-z][a-z\-']{2,})\s+([a-z][a-z\-']{2,})\b/g;
+  while ((match = npRe.exec(lower)) !== null) {
+    if (!DOC_PHRASE_STOP.has(match[1]) && !DOC_PHRASE_STOP.has(match[2])) add(`${match[1]} ${match[2]}`);
+  }
+  const segments = lower.split(/[^a-z\-']+/).filter(Boolean);
+  segments.forEach(segment => {
+    const tokens = segment.split(/\s+/).filter(Boolean);
+    for (let i = 0; i < tokens.length - 1; i++) {
+      if (!DOC_PHRASE_STOP.has(tokens[i]) && !DOC_PHRASE_STOP.has(tokens[i + 1])) {
+        add(`${tokens[i]} ${tokens[i + 1]}`);
+      }
+    }
+  });
+  const seen = new Set();
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .filter(([phrase]) => {
+      const key = expressionFingerprint(phrase);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, limit)
+    .map(([phrase, count]) => ({
+      en: phrase,
+      zh: '',
+      note: `自动提取 · 出现 ${count} 次，请补充中文含义`
+    }));
+}
+
+async function importDocument() {
+  const file = $('#docFile').files[0];
+  const pasted = $('#docText').value.trim();
+  let text = '';
+  try {
+    if (file) text = await readDocumentFile(file);
+    else if (pasted) text = cleanTranscript(pasted);
+    else {
+      window.alert('请选择文件或粘贴文稿内容。');
+      return;
+    }
+    if (text.length < 80) {
+      window.alert('内容太短，无法拆解。请至少提供一段完整的英文文稿。');
+      return;
+    }
+    const title = $('#docTitle').value.trim() || (file ? file.name.replace(/\.[^.]+$/, '') : '导入文稿');
+    const source = $('#docSource').value.trim() || (file ? file.name : '导入文稿');
+    const topic = $('#docTopic').value;
+    const mediaType = MEDIA_TYPES.includes($('#docMediaType').value) ? $('#docMediaType').value : '外刊';
+    const phrases = extractPhrases(text, 10);
+    const sentences = extractSentences(text, 8);
+    if (!phrases.length && !sentences.length) {
+      window.alert('未能提取到可用表达。请确认文稿以英文为主，或改用手动新建素材卡。');
+      return;
+    }
+    $('#importDocDialog').close();
+    openMaterialDialog(null, {
+      title,
+      source,
+      topic,
+      mediaType,
+      summary: `导入自 ${source}，自动提取 ${phrases.length} 个短语、${sentences.length} 个金句。`,
+      phrases,
+      sentences
+    });
+    showToast(`已拆解 ${phrases.length} 个短语、${sentences.length} 个金句，请补充中文后保存`);
+    $('#docFile').value = '';
+    $('#docText').value = '';
+    $('#docTitle').value = '';
+  } catch (error) {
+    window.alert('导入失败：' + error.message);
+  }
+}
+
 /* Event binding */
 
 function bindEvents() {
@@ -1412,6 +1643,16 @@ function bindEvents() {
     renderLibrary();
   });
   $('#newMaterialBtn').addEventListener('click', () => openMaterialDialog());
+  $('#importDocBtn').addEventListener('click', () => {
+    $('#importDocForm').reset();
+    $('#docTopic').value = BAP_TOPICS[0];
+    $('#docMediaType').value = '外刊';
+    $('#importDocDialog').showModal();
+  });
+  $('#importDocForm').addEventListener('submit', event => {
+    event.preventDefault();
+    importDocument();
+  });
 
   $('#materialGrid').addEventListener('click', event => {
     const card = event.target.closest('[data-material-id]');
