@@ -96,7 +96,10 @@
             <h1>素材库</h1>
             <p>把外刊与播客里值得反复咀嚼的表达，收进一张张可回看的卡片。</p>
           </div>
-          <button class="primary-btn" id="newMaterialBtn">＋ 新建素材卡</button>
+          <div class="head-actions">
+            <button class="outline-btn" id="importDocBtn">导入文稿</button>
+            <button class="primary-btn" id="newMaterialBtn">＋ 新建素材卡</button>
+          </div>
         </div>
         <div class="toolbar">
           <div class="filter-stack">
@@ -239,6 +242,48 @@
       </section>
     </main>
   </div>
+
+  <dialog id="importDocDialog" class="modal small-modal">
+    <form id="importDocForm">
+      <div class="modal-head">
+        <div><span class="eyebrow">IMPORT DOCUMENT</span><h2>导入文稿并拆解</h2></div>
+        <button type="button" class="icon-btn" data-close="importDocDialog" aria-label="关闭"><svg class="icon"><use href="#icon-close"></use></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="docFile">选择文件（PDF / Word / TXT / SRT / VTT）</label>
+          <input id="docFile" type="file" accept=".pdf,.docx,.txt,.md,.srt,.vtt">
+        </div>
+        <div class="field">
+          <label for="docText">或直接粘贴文稿 / 字幕内容</label>
+          <textarea id="docText" rows="7" placeholder="把英文文章、播客文字稿或纪录片字幕粘贴到这里..."></textarea>
+        </div>
+        <div class="form-grid">
+          <div class="field span-2">
+            <label for="docTitle">卡片标题（留空则用文件名）</label>
+            <input id="docTitle" placeholder="例如：The quiet power of doing nothing">
+          </div>
+          <div class="field">
+            <label for="docSource">来源</label>
+            <input id="docSource" placeholder="The Economist / NPR / BBC Documentary">
+          </div>
+          <div class="field">
+            <label for="docMediaType">素材类型</label>
+            <select id="docMediaType"></select>
+          </div>
+          <div class="field span-2">
+            <label for="docTopic">话题</label>
+            <select id="docTopic"></select>
+          </div>
+        </div>
+        <p class="import-hint">拆解后进入素材卡编辑界面：可逐条修改中文含义、用法提示，删除不需要的条目，或手动补充更多表达，再保存入库。</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="outline-btn" data-close="importDocDialog">取消</button>
+        <button type="submit" class="primary-btn">拆解并导入</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="materialDialog" class="modal material-modal">
     <form id="materialForm">
