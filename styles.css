@@ -211,6 +211,7 @@ input, textarea, select { outline: none; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 .view-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 24px; }
+.head-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .eyebrow { display: block; color: var(--accent-dark); font-size: 10.5px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
 .view-head h1 { margin: 7px 0 7px; font-family: var(--serif); font-size: clamp(30px, 4vw, 42px); line-height: 1.1; font-weight: 600; letter-spacing: -.02em; }
 .view-head p { margin: 0; color: var(--ink-soft); font-size: 13.5px; }
@@ -523,6 +524,7 @@ mark[data-custom-index] {
 .modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 26px; border-top: 1px solid var(--line); background: #fbf7ef; }
 .small-modal { width: min(620px, calc(100vw - 32px)); }
 .small-modal .field { margin-bottom: 16px; }
+.import-hint { margin: 4px 0 0; padding: 12px 14px; background: var(--surface-soft, #f5f1e9); border-left: 3px solid var(--teal); font-size: 12.5px; line-height: 1.7; color: var(--ink-soft); }
 
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .field label { display: block; margin-bottom: 7px; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
